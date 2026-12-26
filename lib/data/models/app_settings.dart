@@ -1,63 +1,113 @@
-/// Menyimpan pengaturan target wisuda dan pelacakan konsistensi (streak).
-class AppSettings {
-  static final DateTime defaultGraduationTarget = DateTime(2027, 4, 1);
+/// Preferensi tampilan tema aplikasi.
+enum AppThemePreference {
+  system,
+  light,
+  dark;
 
+  String get label {
+    switch (this) {
+      case AppThemePreference.system:
+        return 'Ikuti Sistem';
+      case AppThemePreference.light:
+        return 'Terang';
+      case AppThemePreference.dark:
+        return 'Gelap';
+    }
+  }
+
+  static AppThemePreference fromName(String? value) {
+    for (final item in AppThemePreference.values) {
+      if (item.name == value) return item;
+    }
+    return AppThemePreference.system;
+  }
+}
+
+/// Pengaturan profil, tanggal mulai perjalanan (Hari ke-1),
+/// serta jadwal pengingat Pagi & Malam.
+class AppSettings {
   final String? nickname;
   final bool hasCompletedOnboarding;
-  final DateTime graduationTarget;
-  final int currentStreak;
-  final int bestStreak;
 
-  /// Format YYYY-MM-DD (tanggal lokal terakhir aplikasi melakukan evaluasi harian).
-  final String? lastActiveDate;
+  /// Tanggal kalender saat Hari ke-1 perjalanan perubahan dimulai.
+  final DateTime journeyStartDate;
 
-  /// Format YYYY-MM-DD (tanggal lokal terakhir pengguna menyelesaikan >= 1 langkah).
-  final String? lastCompletedDate;
+  /// Pengingat Pagi: ajakan memulai langkah kecil hari ini.
+  final bool morningReminderEnabled;
+  final int morningReminderHour;
+  final int morningReminderMinute;
 
-  /// Menyimpan lastCompletedDate sebelum hari ini untuk mendukung undo centang di hari yang sama.
-  final String? previousCompletedDate;
+  /// Pengingat Malam: check-in "Gimana progresmu hari ini?".
+  final bool eveningReminderEnabled;
+  final int eveningReminderHour;
+  final int eveningReminderMinute;
+
+  final AppThemePreference themePreference;
 
   const AppSettings({
     this.nickname,
     this.hasCompletedOnboarding = false,
-    required this.graduationTarget,
-    this.currentStreak = 0,
-    this.bestStreak = 0,
-    this.lastActiveDate,
-    this.lastCompletedDate,
-    this.previousCompletedDate,
+    required this.journeyStartDate,
+    this.morningReminderEnabled = true,
+    this.morningReminderHour = 7,
+    this.morningReminderMinute = 0,
+    this.eveningReminderEnabled = true,
+    this.eveningReminderHour = 20,
+    this.eveningReminderMinute = 0,
+    this.themePreference = AppThemePreference.system,
   });
 
-  factory AppSettings.initial() {
-    return AppSettings(graduationTarget: defaultGraduationTarget);
+  factory AppSettings.initial({DateTime? now}) {
+    final base = now ?? DateTime.now();
+    return AppSettings(
+      journeyStartDate: DateTime(base.year, base.month, base.day),
+    );
+  }
+
+  String get formattedMorningTime => _formatTime(
+        morningReminderHour,
+        morningReminderMinute,
+      );
+
+  String get formattedEveningTime => _formatTime(
+        eveningReminderHour,
+        eveningReminderMinute,
+      );
+
+  static String _formatTime(int hour, int minute) {
+    final h = hour.toString().padLeft(2, '0');
+    final m = minute.toString().padLeft(2, '0');
+    return '$h:$m';
   }
 
   AppSettings copyWith({
     String? nickname,
     bool? hasCompletedOnboarding,
-    DateTime? graduationTarget,
-    int? currentStreak,
-    int? bestStreak,
-    String? lastActiveDate,
-    String? lastCompletedDate,
-    bool clearLastCompletedDate = false,
-    String? previousCompletedDate,
-    bool clearPreviousCompletedDate = false,
+    DateTime? journeyStartDate,
+    bool? morningReminderEnabled,
+    int? morningReminderHour,
+    int? morningReminderMinute,
+    bool? eveningReminderEnabled,
+    int? eveningReminderHour,
+    int? eveningReminderMinute,
+    AppThemePreference? themePreference,
   }) {
     return AppSettings(
       nickname: nickname ?? this.nickname,
       hasCompletedOnboarding:
           hasCompletedOnboarding ?? this.hasCompletedOnboarding,
-      graduationTarget: graduationTarget ?? this.graduationTarget,
-      currentStreak: currentStreak ?? this.currentStreak,
-      bestStreak: bestStreak ?? this.bestStreak,
-      lastActiveDate: lastActiveDate ?? this.lastActiveDate,
-      lastCompletedDate: clearLastCompletedDate
-          ? null
-          : (lastCompletedDate ?? this.lastCompletedDate),
-      previousCompletedDate: clearPreviousCompletedDate
-          ? null
-          : (previousCompletedDate ?? this.previousCompletedDate),
+      journeyStartDate: journeyStartDate ?? this.journeyStartDate,
+      morningReminderEnabled:
+          morningReminderEnabled ?? this.morningReminderEnabled,
+      morningReminderHour: morningReminderHour ?? this.morningReminderHour,
+      morningReminderMinute:
+          morningReminderMinute ?? this.morningReminderMinute,
+      eveningReminderEnabled:
+          eveningReminderEnabled ?? this.eveningReminderEnabled,
+      eveningReminderHour: eveningReminderHour ?? this.eveningReminderHour,
+      eveningReminderMinute:
+          eveningReminderMinute ?? this.eveningReminderMinute,
+      themePreference: themePreference ?? this.themePreference,
     );
   }
 
@@ -65,27 +115,42 @@ class AppSettings {
     return {
       'nickname': nickname,
       'hasCompletedOnboarding': hasCompletedOnboarding,
-      'graduationTarget': graduationTarget.toIso8601String(),
-      'currentStreak': currentStreak,
-      'bestStreak': bestStreak,
-      'lastActiveDate': lastActiveDate,
-      'lastCompletedDate': lastCompletedDate,
-      'previousCompletedDate': previousCompletedDate,
+      'journeyStartDate': journeyStartDate.toIso8601String(),
+      'morningReminderEnabled': morningReminderEnabled,
+      'morningReminderHour': morningReminderHour,
+      'morningReminderMinute': morningReminderMinute,
+      'eveningReminderEnabled': eveningReminderEnabled,
+      'eveningReminderHour': eveningReminderHour,
+      'eveningReminderMinute': eveningReminderMinute,
+      'themePreference': themePreference.name,
     };
   }
 
-  factory AppSettings.fromJson(Map<String, dynamic> json) {
+  factory AppSettings.fromJson(Map<String, dynamic> json, {DateTime? now}) {
+    final fallbackNow = now ?? DateTime.now();
+    final fallbackDate =
+        DateTime(fallbackNow.year, fallbackNow.month, fallbackNow.day);
+    final parsedStart =
+        DateTime.tryParse(json['journeyStartDate'] as String? ?? '');
+
     return AppSettings(
       nickname: json['nickname'] as String?,
       hasCompletedOnboarding: json['hasCompletedOnboarding'] as bool? ?? false,
-      graduationTarget:
-          DateTime.tryParse(json['graduationTarget'] as String? ?? '') ??
-              defaultGraduationTarget,
-      currentStreak: (json['currentStreak'] as num?)?.toInt() ?? 0,
-      bestStreak: (json['bestStreak'] as num?)?.toInt() ?? 0,
-      lastActiveDate: json['lastActiveDate'] as String?,
-      lastCompletedDate: json['lastCompletedDate'] as String?,
-      previousCompletedDate: json['previousCompletedDate'] as String?,
+      journeyStartDate: parsedStart != null
+          ? DateTime(parsedStart.year, parsedStart.month, parsedStart.day)
+          : fallbackDate,
+      morningReminderEnabled: json['morningReminderEnabled'] as bool? ?? true,
+      morningReminderHour:
+          ((json['morningReminderHour'] as num?)?.toInt() ?? 7).clamp(0, 23),
+      morningReminderMinute:
+          ((json['morningReminderMinute'] as num?)?.toInt() ?? 0).clamp(0, 59),
+      eveningReminderEnabled: json['eveningReminderEnabled'] as bool? ?? true,
+      eveningReminderHour:
+          ((json['eveningReminderHour'] as num?)?.toInt() ?? 20).clamp(0, 23),
+      eveningReminderMinute:
+          ((json['eveningReminderMinute'] as num?)?.toInt() ?? 0).clamp(0, 59),
+      themePreference:
+          AppThemePreference.fromName(json['themePreference'] as String?),
     );
   }
 }

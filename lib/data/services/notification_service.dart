@@ -1,34 +1,72 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
-import '../models/habit_step.dart';
+import '../models/app_settings.dart';
 
-/// Mengelola notifikasi lokal offline menggunakan AlarmManager Android.
+/// Hasil sinkronisasi jadwal notifikasi Pagi & Malam.
+class NotificationSyncResult {
+  final bool succeeded;
+  final bool usedInexactFallback;
+
+  const NotificationSyncResult({
+    required this.succeeded,
+    this.usedInexactFallback = false,
+  });
+}
+
+/// Mengelola notifikasi lokal offline untuk Pengingat Pagi (mulai langkah)
+/// dan Pengingat Malam ("Gimana progresmu hari ini?").
 class NotificationService {
-  static const String _channelId = 'selangkah_reminders';
-  static const String _channelName = 'Pengingat Selangkah';
+  static const String _channelId = 'selangkah_daily_checkin';
+  static const String _channelName = 'Pengingat Harian Selangkah';
   static const String _channelDescription =
-      'Notifikasi pengingat langkah harian dan kebiasaan.';
+      'Pengingat pagi untuk memulai langkah dan check-in malam progres harian.';
 
-  final FlutterLocalNotificationsPlugin _plugin =
-      FlutterLocalNotificationsPlugin();
+  static const int morningNotificationId = 100;
+  static const int eveningNotificationId = 200;
+  static const int testNotificationId = 999999;
+
+  final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
+  Future<void>? _initFuture;
+  String _resolvedTimeZoneName = 'Lokal';
 
-  Future<void> init() async {
-    if (_initialized) return;
+  NotificationService({FlutterLocalNotificationsPlugin? plugin})
+      : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
-    tz_data.initializeTimeZones();
-    // Default ke WIB (Asia/Jakarta); bisa menyesuaikan offset lokal perangkat.
-    try {
-      tz.setLocalLocation(tz.getLocation('Asia/Jakarta'));
-    } catch (_) {
-      tz.setLocalLocation(tz.UTC);
-    }
+  String get localTimeZoneLabel {
+    final offset = DateTime.now().timeZoneOffset;
+    final sign = offset.isNegative ? '-' : '+';
+    final absOffset = offset.abs();
+    final hours = absOffset.inHours.toString().padLeft(2, '0');
+    final minutes = (absOffset.inMinutes % 60).toString().padLeft(2, '0');
+    return '$_resolvedTimeZoneName (UTC$sign$hours:$minutes)';
+  }
+
+  /// Menginisialisasi zona waktu (dataset ringan 10 tahun) & plugin notifikasi
+  /// secara idempoten (panggilan bersamaan berbagi satu Future).
+  Future<void> init() {
+    if (_initialized) return Future<void>.value();
+    return _initFuture ??= _doInit();
+  }
+
+  Future<void> _doInit() async {
+    _configureLocalTimeZone();
 
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
-    const initSettings = InitializationSettings(android: androidSettings);
+    const darwinSettings = DarwinInitializationSettings(
+      requestAlertPermission: true,
+      requestBadgePermission: true,
+      requestSoundPermission: true,
+    );
+    const initSettings = InitializationSettings(
+      android: androidSettings,
+      iOS: darwinSettings,
+      macOS: darwinSettings,
+    );
 
     try {
       await _plugin.initialize(settings: initSettings);
@@ -38,10 +76,46 @@ class NotificationService {
       await androidPlugin?.requestNotificationsPermission();
       await androidPlugin?.requestExactAlarmsPermission();
     } catch (_) {
-      // Aman di lingkungan test atau platform non-Android.
+      // Aman di lingkungan test atau platform yang belum mendukung plugin.
     }
 
     _initialized = true;
+  }
+
+  void _configureLocalTimeZone() {
+    tz_data.initializeTimeZones();
+    final localOffset = DateTime.now().timeZoneOffset;
+
+    // Prioritaskan zona waktu Indonesia lalu cari zona lain dengan offset cocok.
+    const preferredZones = [
+      'Asia/Jakarta',
+      'Asia/Makassar',
+      'Asia/Jayapura',
+    ];
+
+    for (final zoneName in preferredZones) {
+      try {
+        final location = tz.getLocation(zoneName);
+        if (location.currentTimeZone.offset == localOffset) {
+          tz.setLocalLocation(location);
+          _resolvedTimeZoneName = zoneName;
+          return;
+        }
+      } catch (_) {
+        // Lanjut ke kandidat berikutnya.
+      }
+    }
+
+    for (final entry in tz.timeZoneDatabase.locations.entries) {
+      if (entry.value.currentTimeZone.offset == localOffset) {
+        tz.setLocalLocation(entry.value);
+        _resolvedTimeZoneName = entry.key;
+        return;
+      }
+    }
+
+    tz.setLocalLocation(tz.UTC);
+    _resolvedTimeZoneName = 'UTC';
   }
 
   NotificationDetails _notificationDetails() {
@@ -52,82 +126,164 @@ class NotificationService {
       importance: Importance.max,
       priority: Priority.high,
     );
-    return const NotificationDetails(android: androidDetails);
-  }
-
-  /// Menampilkan notifikasi percobaan langsung untuk verifikasi di HP.
-  Future<void> showTestNotification() async {
-    await init();
-    await _plugin.show(
-      id: 999999,
-      title: 'Selangkah • Tes Notifikasi',
-      body: 'Notifikasi lokal berfungsi dengan baik!',
-      notificationDetails: _notificationDetails(),
+    const darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    return const NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+      macOS: darwinDetails,
     );
   }
 
-  /// Membatalkan semua jadwal notifikasi milik satu langkah.
-  Future<void> cancelStep(int baseNotificationId) async {
+  /// Menampilkan contoh notifikasi check-in progres langsung ke perangkat.
+  Future<bool> showTestNotification({String? nickname}) async {
     await init();
-    await _plugin.cancel(id: baseNotificationId);
-    for (int day = 1; day <= 7; day++) {
-      await _plugin.cancel(id: baseNotificationId + day);
+    final cleanName = nickname?.trim() ?? '';
+    final greeting = cleanName.isEmpty
+        ? 'Gimana progresmu hari ini?'
+        : 'Hai $cleanName, gimana progresmu hari ini?';
+    try {
+      await _plugin.show(
+        id: testNotificationId,
+        title: 'Selangkah • $greeting',
+        body: 'Yuk catat aktivitas dan langkah kecilmu hari ini!',
+        notificationDetails: _notificationDetails(),
+      );
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
-  /// Menjadwalkan notifikasi harian atau mingguan sesuai hari aktif langkah.
-  Future<void> scheduleStep(HabitStep step) async {
+  /// Menyelaraskan jadwal pengingat Pagi dan pengingat Malam sesuai [settings].
+  Future<NotificationSyncResult> syncDailyReminders(
+    AppSettings settings,
+  ) async {
     await init();
-    await cancelStep(step.notificationId);
 
-    if (!step.notificationsEnabled) return;
+    var usedFallback = false;
+    var allSucceeded = true;
 
-    if (step.isEveryDay) {
-      final scheduled = _nextInstanceOfTime(step.hour, step.minute);
+    final cleanName = settings.nickname?.trim() ?? '';
+    final morningTitle = cleanName.isEmpty
+        ? 'Selangkah • Waktunya Melangkah!'
+        : 'Selamat pagi, $cleanName!';
+    const morningBody =
+        'Mulai dari satu langkah kecil hari ini menuju wishlist impianmu.';
+
+    final eveningTitle = cleanName.isEmpty
+        ? 'Selangkah • Gimana progresmu hari ini?'
+        : 'Hai $cleanName, gimana progresmu hari ini?';
+    const eveningBody =
+        'Luangkan 1 menit untuk mencatat aktivitas dan kebiasaanmu hari ini.';
+
+    // 1. Pengingat Pagi
+    if (settings.morningReminderEnabled) {
+      final result = await _scheduleDaily(
+        id: morningNotificationId,
+        hour: settings.morningReminderHour,
+        minute: settings.morningReminderMinute,
+        title: morningTitle,
+        body: morningBody,
+      );
+      if (!result.succeeded) allSucceeded = false;
+      if (result.usedInexactFallback) usedFallback = true;
+    } else {
+      await _safeCancel(morningNotificationId);
+    }
+
+    // 2. Pengingat Malam ("Gimana progresmu hari ini?")
+    if (settings.eveningReminderEnabled) {
+      final result = await _scheduleDaily(
+        id: eveningNotificationId,
+        hour: settings.eveningReminderHour,
+        minute: settings.eveningReminderMinute,
+        title: eveningTitle,
+        body: eveningBody,
+      );
+      if (!result.succeeded) allSucceeded = false;
+      if (result.usedInexactFallback) usedFallback = true;
+    } else {
+      await _safeCancel(eveningNotificationId);
+    }
+
+    return NotificationSyncResult(
+      succeeded: allSucceeded,
+      usedInexactFallback: usedFallback,
+    );
+  }
+
+  Future<NotificationSyncResult> _scheduleDaily({
+    required int id,
+    required int hour,
+    required int minute,
+    required String title,
+    required String body,
+  }) async {
+    await _safeCancel(id);
+    final scheduled = computeNextInstance(hour, minute);
+
+    try {
       await _plugin.zonedSchedule(
-        id: step.notificationId,
-        title: 'Selangkah • ${step.category.label}',
-        body: step.title,
+        id: id,
+        title: title,
+        body: body,
         scheduledDate: scheduled,
         notificationDetails: _notificationDetails(),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.time,
       );
-      return;
-    }
-
-    for (final weekday in step.activeDays) {
-      final scheduled =
-          _nextInstanceOfWeekdayTime(weekday, step.hour, step.minute);
-      await _plugin.zonedSchedule(
-        id: step.notificationId + weekday,
-        title: 'Selangkah • ${step.category.label}',
-        body: step.title,
-        scheduledDate: scheduled,
-        notificationDetails: _notificationDetails(),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
-      );
+      return const NotificationSyncResult(succeeded: true);
+    } catch (_) {
+      // Fallback jika izin Exact Alarm Android 14+ ditolak/belum diberikan.
+      try {
+        await _plugin.zonedSchedule(
+          id: id,
+          title: title,
+          body: body,
+          scheduledDate: scheduled,
+          notificationDetails: _notificationDetails(),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          matchDateTimeComponents: DateTimeComponents.time,
+        );
+        return const NotificationSyncResult(
+          succeeded: true,
+          usedInexactFallback: true,
+        );
+      } catch (_) {
+        return const NotificationSyncResult(succeeded: false);
+      }
     }
   }
 
-  tz.TZDateTime _nextInstanceOfTime(int hour, int minute) {
-    final now = tz.TZDateTime.now(tz.local);
-    var scheduled =
-        tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
-    if (scheduled.isBefore(now)) {
-      scheduled = scheduled.add(const Duration(days: 1));
+  Future<void> _safeCancel(int id) async {
+    try {
+      await _plugin.cancel(id: id);
+    } catch (_) {
+      // Aman di platform non-mobile atau environment test.
     }
-    return scheduled;
   }
 
-  tz.TZDateTime _nextInstanceOfWeekdayTime(
-    int weekday,
+  /// Menghitung waktu berikutnya untuk jam:menit harian.
+  @visibleForTesting
+  tz.TZDateTime computeNextInstance(
     int hour,
-    int minute,
-  ) {
-    var scheduled = _nextInstanceOfTime(hour, minute);
-    while (scheduled.weekday != weekday) {
+    int minute, {
+    tz.TZDateTime? referenceNow,
+  }) {
+    final now = referenceNow ?? tz.TZDateTime.now(tz.local);
+    var scheduled = tz.TZDateTime(
+      now.location,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    );
+    if (!scheduled.isAfter(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }
     return scheduled;

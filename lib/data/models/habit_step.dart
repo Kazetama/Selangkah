@@ -1,69 +1,41 @@
-/// Kategori langkah/habit harian pada aplikasi Selangkah.
-enum HabitCategory {
-  gym,
-  meal,
-  sleep,
-  general;
+import 'habit_category.dart';
 
-  String get label {
-    switch (this) {
-      case HabitCategory.gym:
-        return 'Gym';
-      case HabitCategory.meal:
-        return 'Makan';
-      case HabitCategory.sleep:
-        return 'Tidur';
-      case HabitCategory.general:
-        return 'Umum';
-    }
-  }
+export 'habit_category.dart';
 
-  static HabitCategory fromName(String? value) {
-    return HabitCategory.values.firstWhere(
-      (e) => e.name == value,
-      orElse: () => HabitCategory.general,
-    );
-  }
-}
-
-/// Representasi satu langkah kebiasaan harian beserta jadwal pengingatnya.
+/// Representasi satu kebiasaan harian (habit) yang mendukung perubahan pengguna.
 class HabitStep {
   static const List<int> allDays = [1, 2, 3, 4, 5, 6, 7];
 
   final String id;
-  final int notificationId;
   final String title;
   final HabitCategory category;
-  final int hour;
-  final int minute;
 
   /// Menggunakan standar DateTime.weekday: 1 (Senin) .. 7 (Minggu).
   final List<int> activeDays;
-  final bool notificationsEnabled;
-  final bool isCompletedToday;
+
+  /// Opsional: menautkan kebiasaan ini ke salah satu Wishlist impian.
+  final String? wishlistId;
+  final DateTime createdAt;
 
   const HabitStep({
     required this.id,
-    required this.notificationId,
     required this.title,
-    required this.category,
-    required this.hour,
-    required this.minute,
+    this.category = HabitCategory.general,
     this.activeDays = allDays,
-    this.notificationsEnabled = true,
-    this.isCompletedToday = false,
+    this.wishlistId,
+    required this.createdAt,
   });
 
-  bool get isEveryDay => activeDays.length == 7;
-
-  bool isScheduledForDate(DateTime date) {
-    return activeDays.contains(date.weekday);
+  List<int> get normalizedDays {
+    final unique = activeDays.where((d) => d >= 1 && d <= 7).toSet().toList()
+      ..sort();
+    return unique.isEmpty ? List<int>.from(allDays) : unique;
   }
 
-  String get formattedTime {
-    final h = hour.toString().padLeft(2, '0');
-    final m = minute.toString().padLeft(2, '0');
-    return '$h:$m';
+  bool get isEveryDay => normalizedDays.length == 7;
+
+  bool isScheduledForDate(DateTime date) {
+    return normalizedDays.contains(date.weekday);
   }
 
   String get scheduleLabel {
@@ -77,45 +49,39 @@ class HabitStep {
       DateTime.saturday: 'Sab',
       DateTime.sunday: 'Min',
     };
-    final sorted = [...activeDays]..sort();
-    return sorted.map((d) => dayNames[d] ?? '').where((s) => s.isNotEmpty).join(', ');
+    return normalizedDays
+        .map((d) => dayNames[d] ?? '')
+        .where((s) => s.isNotEmpty)
+        .join(', ');
   }
 
   HabitStep copyWith({
     String? id,
-    int? notificationId,
     String? title,
     HabitCategory? category,
-    int? hour,
-    int? minute,
     List<int>? activeDays,
-    bool? notificationsEnabled,
-    bool? isCompletedToday,
+    String? wishlistId,
+    bool clearWishlistId = false,
+    DateTime? createdAt,
   }) {
     return HabitStep(
       id: id ?? this.id,
-      notificationId: notificationId ?? this.notificationId,
       title: title ?? this.title,
       category: category ?? this.category,
-      hour: hour ?? this.hour,
-      minute: minute ?? this.minute,
       activeDays: activeDays ?? this.activeDays,
-      notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
-      isCompletedToday: isCompletedToday ?? this.isCompletedToday,
+      wishlistId: clearWishlistId ? null : (wishlistId ?? this.wishlistId),
+      createdAt: createdAt ?? this.createdAt,
     );
   }
 
   Map<String, dynamic> toJson() {
     return {
       'id': id,
-      'notificationId': notificationId,
       'title': title,
       'category': category.name,
-      'hour': hour,
-      'minute': minute,
-      'activeDays': activeDays,
-      'notificationsEnabled': notificationsEnabled,
-      'isCompletedToday': isCompletedToday,
+      'activeDays': normalizedDays,
+      'wishlistId': wishlistId,
+      'createdAt': createdAt.toIso8601String(),
     };
   }
 
@@ -129,15 +95,13 @@ class HabitStep {
     rawDays.sort();
 
     return HabitStep(
-      id: json['id'] as String,
-      notificationId: (json['notificationId'] as num?)?.toInt() ?? 1000,
+      id: json['id']?.toString() ?? '',
       title: json['title'] as String? ?? '',
       category: HabitCategory.fromName(json['category'] as String?),
-      hour: (json['hour'] as num?)?.toInt() ?? 7,
-      minute: (json['minute'] as num?)?.toInt() ?? 0,
       activeDays: rawDays.isEmpty ? List<int>.from(allDays) : rawDays,
-      notificationsEnabled: json['notificationsEnabled'] as bool? ?? true,
-      isCompletedToday: json['isCompletedToday'] as bool? ?? false,
+      wishlistId: json['wishlistId'] as String?,
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.now(),
     );
   }
 }

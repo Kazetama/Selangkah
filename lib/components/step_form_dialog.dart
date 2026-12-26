@@ -1,21 +1,46 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../data/models/habit_step.dart';
+import '../data/models/wishlist_item.dart';
 
+/// Menampilkan dialog tambah/edit kebiasaan harian dengan validasi & disposal aman.
 Future<void> showStepFormDialog({
   required BuildContext context,
-  required int Function() generateNotificationId,
+  required List<WishlistItem> wishlists,
   required Future<void> Function(HabitStep step, {required bool isEdit}) onSave,
   HabitStep? existing,
-}) async {
-  final titleController = TextEditingController(text: existing?.title ?? '');
-  var category = existing?.category ?? HabitCategory.general;
-  var selectedTime =
-      TimeOfDay(hour: existing?.hour ?? 7, minute: existing?.minute ?? 0);
-  var selectedDays = List<int>.from(existing?.activeDays ?? HabitStep.allDays);
-  var notificationsEnabled = existing?.notificationsEnabled ?? true;
+  String? preselectedWishlistId,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => _StepFormDialog(
+      wishlists: wishlists,
+      onSave: onSave,
+      existing: existing,
+      preselectedWishlistId: preselectedWishlistId,
+    ),
+  );
+}
 
-  const dayLabels = {
+class _StepFormDialog extends StatefulWidget {
+  final List<WishlistItem> wishlists;
+  final Future<void> Function(HabitStep step, {required bool isEdit}) onSave;
+  final HabitStep? existing;
+  final String? preselectedWishlistId;
+
+  const _StepFormDialog({
+    required this.wishlists,
+    required this.onSave,
+    this.existing,
+    this.preselectedWishlistId,
+  });
+
+  @override
+  State<_StepFormDialog> createState() => _StepFormDialogState();
+}
+
+class _StepFormDialogState extends State<_StepFormDialog> {
+  static const _dayLabels = {
     1: 'Sen',
     2: 'Sel',
     3: 'Rab',
@@ -25,112 +50,194 @@ Future<void> showStepFormDialog({
     7: 'Min',
   };
 
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) => AlertDialog(
-        title: Text(existing == null ? 'Tambah Langkah' : 'Edit Langkah'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: titleController,
+  late final TextEditingController _titleController;
+  late HabitCategory _category;
+  late List<int> _selectedDays;
+  String? _selectedWishlistId;
+  String? _titleError;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController =
+        TextEditingController(text: widget.existing?.title ?? '');
+    _category = widget.existing?.category ?? HabitCategory.general;
+    _selectedDays = List<int>.from(
+      widget.existing?.normalizedDays ?? HabitStep.allDays,
+    );
+    final candidateWishlist =
+        widget.existing?.wishlistId ?? widget.preselectedWishlistId;
+    final exists = widget.wishlists.any((w) => w.id == candidateWishlist);
+    _selectedWishlistId = exists ? candidateWishlist : null;
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    final title = _titleController.text.trim();
+    if (title.isEmpty) {
+      setState(() => _titleError = 'Judul kebiasaan wajib diisi.');
+      return;
+    }
+
+    setState(() {
+      _titleError = null;
+      _saving = true;
+    });
+
+    final sortedDays = List<int>.from(_selectedDays)..sort();
+    final step = HabitStep(
+      id: widget.existing?.id ?? '',
+      title: title,
+      category: _category,
+      activeDays: sortedDays,
+      wishlistId: _selectedWishlistId,
+      createdAt: widget.existing?.createdAt ?? DateTime.now(),
+    );
+
+    try {
+      await widget.onSave(step, isEdit: widget.existing != null);
+      if (mounted) Navigator.pop(context);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeWishlists =
+        widget.wishlists.where((w) => !w.isAchieved || w.id == _selectedWishlistId).toList();
+
+    return AlertDialog(
+      title: Text(
+        widget.existing == null ? 'Tambah Kebiasaan' : 'Edit Kebiasaan',
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _titleController,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                labelText: 'Nama Kebiasaan',
+                hintText: 'Misal: Latihan Gym 30 menit',
+                errorText: _titleError,
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (_) {
+                if (_titleError != null) {
+                  setState(() => _titleError = null);
+                }
+              },
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<HabitCategory>(
+              initialValue: _category,
+              decoration: const InputDecoration(
+                labelText: 'Kategori',
+                border: OutlineInputBorder(),
+              ),
+              items: HabitCategory.values
+                  .map(
+                    (c) => DropdownMenuItem(value: c, child: Text(c.label)),
+                  )
+                  .toList(),
+              onChanged: (val) {
+                if (val != null) setState(() => _category = val);
+              },
+            ),
+            if (activeWishlists.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String?>(
+                initialValue: _selectedWishlistId,
+                isExpanded: true,
                 decoration: const InputDecoration(
-                  labelText: 'Judul Langkah',
-                  hintText: 'Misal: Latihan Gym — Push Day',
+                  labelText: 'Dukung Wishlist (Opsional)',
+                  border: OutlineInputBorder(),
                 ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<HabitCategory>(
-                initialValue: category,
-                decoration: const InputDecoration(labelText: 'Kategori'),
-                items: HabitCategory.values
-                    .map((c) => DropdownMenuItem(value: c, child: Text(c.label)))
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) setDialogState(() => category = val);
-                },
-              ),
-              const SizedBox(height: 12),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Jam Notifikasi'),
-                subtitle: Text(
-                  '${selectedTime.hour.toString().padLeft(2, '0')}:${selectedTime.minute.toString().padLeft(2, '0')} WIB',
-                ),
-                trailing: const Icon(Icons.access_time),
-                onTap: () async {
-                  final picked = await showTimePicker(
-                      context: ctx, initialTime: selectedTime);
-                  if (picked != null) {
-                    setDialogState(() => selectedTime = picked);
-                  }
-                },
-              ),
-              const SizedBox(height: 8),
-              const Text('Hari Aktif',
-                  style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                children: HabitStep.allDays.map((day) {
-                  return FilterChip(
-                    label: Text(dayLabels[day]!),
-                    selected: selectedDays.contains(day),
-                    onSelected: (val) {
-                      setDialogState(() {
-                        if (val && !selectedDays.contains(day)) {
-                          selectedDays.add(day);
-                        } else if (!val && selectedDays.length > 1) {
-                          selectedDays.remove(day);
-                        }
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Aktifkan Notifikasi'),
-                value: notificationsEnabled,
-                onChanged: (val) =>
-                    setDialogState(() => notificationsEnabled = val),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('Tidak ditautkan'),
+                  ),
+                  ...activeWishlists.map(
+                    (w) => DropdownMenuItem<String?>(
+                      value: w.id,
+                      child: Text(
+                        w.title,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+                onChanged: (val) => setState(() => _selectedWishlistId = val),
               ),
             ],
-          ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Hari Aktif',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      if (_selectedDays.length == 7) {
+                        _selectedDays = [1, 2, 3, 4, 5];
+                      } else {
+                        _selectedDays = List<int>.from(HabitStep.allDays);
+                      }
+                    });
+                  },
+                  child: Text(
+                    _selectedDays.length == 7 ? 'Hari Kerja' : 'Setiap Hari',
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: HabitStep.allDays.map((day) {
+                final selected = _selectedDays.contains(day);
+                return FilterChip(
+                  label: Text(_dayLabels[day]!),
+                  selected: selected,
+                  onSelected: (val) {
+                    setState(() {
+                      if (val && !_selectedDays.contains(day)) {
+                        _selectedDays.add(day);
+                      } else if (!val && _selectedDays.length > 1) {
+                        _selectedDays.remove(day);
+                      }
+                    });
+                  },
+                );
+              }).toList(),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final title = titleController.text.trim();
-              if (title.isEmpty) return;
-
-              final step = HabitStep(
-                id: existing?.id ??
-                    DateTime.now().microsecondsSinceEpoch.toString(),
-                notificationId:
-                    existing?.notificationId ?? generateNotificationId(),
-                title: title,
-                category: category,
-                hour: selectedTime.hour,
-                minute: selectedTime.minute,
-                activeDays: selectedDays..sort(),
-                notificationsEnabled: notificationsEnabled,
-                isCompletedToday: existing?.isCompletedToday ?? false,
-              );
-              await onSave(step, isEdit: existing != null);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Simpan'),
-          ),
-        ],
       ),
-    ),
-  );
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _submit,
+          child: const Text('Simpan'),
+        ),
+      ],
+    );
+  }
 }
